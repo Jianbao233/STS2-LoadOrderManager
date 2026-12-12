@@ -48,6 +48,7 @@ policy_auto_enable=Yeni modlari otomatik etkinlestir
 policy_auto_enable_tooltip=Acik: bu profili kaydettikten sonra abone oldugunuz modlar burada varsayilan olarak etkindir. Kapali: devre disi baslar ve elle etkinlestirmeniz gerekir.
 policy_on=acik
 policy_off=kapali
-status_new_mods_seen={0} yeni mod bu profilin yeni mod kuralina gore islendi. Kaydetmek icin Uygula'ya basin.
+status_preset_applied=“{0}” profilinin önizlemesi. Kaydetmek için Uygula’ya tıklayın.
+status_new_mods_seen={0} yeni mod bulundu. Bunlar zaten yüklenmiş olabilir. Hangilerinin etkin olduğunu kontrol edin, Uygula’ya tıklayın ve oyunu yeniden başlatın.
 status_policy_changed=Profil '{0}': yeni modlari otomatik etkinlestir = {1}
 tag_new=YENI

@@ -48,6 +48,7 @@ policy_auto_enable=Activer automatiquement les nouveaux mods
 policy_auto_enable_tooltip=Active : les mods auxquels vous vous abonnez apres avoir enregistre ce profil sont actives ici par defaut. Desactive : ils sont desactives et a activer manuellement.
 policy_on=active
 policy_off=desactive
-status_new_mods_seen={0} nouveau(x) mod(s) traite(s) selon la regle des nouveaux mods de ce profil. Cliquez sur Appliquer pour enregistrer.
+status_preset_applied=Aperçu du profil « {0} ». Cliquez sur Appliquer pour enregistrer.
+status_new_mods_seen=Nouveaux mods détectés ({0}). Ils sont peut-être déjà chargés. Vérifiez les mods actifs, cliquez sur Appliquer et relancez le jeu.
 status_policy_changed=Profil '{0}' : activation automatique des nouveaux mods = {1}
 tag_new=NOUVEAU

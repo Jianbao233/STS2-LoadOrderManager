@@ -48,6 +48,7 @@ policy_auto_enable=Ativar novos mods automaticamente
 policy_auto_enable_tooltip=Ativado: os mods que voce assinar depois de salvar este perfil comecam ativados aqui. Desativado: comecam desativados e precisam ser ativados manualmente.
 policy_on=ativado
 policy_off=desativado
-status_new_mods_seen={0} mod(s) novo(s) tratados pela politica de novos mods deste perfil. Clique em Aplicar para salvar.
+status_preset_applied=Prévia do perfil “{0}”. Clique em Aplicar para salvar.
+status_new_mods_seen=Novos mods detectados ({0}). Eles podem já estar carregados. Confira quais estão ativos, clique em Aplicar e reinicie o jogo.
 status_policy_changed=Perfil '{0}': ativar novos mods automaticamente = {1}
 tag_new=NOVO

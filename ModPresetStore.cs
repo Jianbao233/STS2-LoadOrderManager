@@ -189,28 +189,37 @@ internal static class ModPresetStore
 
     // ── Snapshot & Apply ──────────────────────────────────
 
-    /// <summary>
-    /// Snapshot the current state into the current profile: every entry becomes "known"
-    /// and the disabled ones are recorded explicitly.
-    /// </summary>
-    public static void CommitCurrentProfile(IReadOnlyList<LoadOrderEntry> entries)
+    // Only Apply changes the active preset. Previewing a different preset must not
+    // absorb newly installed mods or edits from the official modding screen.
+    public static bool CommitProfile(ModPreset profile, IReadOnlyList<LoadOrderEntry> entries)
     {
-        var profile = CurrentProfile;
-        profile.DisabledMods.Clear();
-        profile.KnownMods.Clear();
+        var data = Load();
+        var index = data.Profiles.IndexOf(profile);
+        if (index < 0) return false;
 
-        foreach (var e in entries)
+        var oldIndex = data.CurrentProfileIndex;
+        var oldKnown = profile.KnownMods;
+        var oldDisabled = profile.DisabledMods;
+        data.CurrentProfileIndex = index;
+        SnapshotEntries(profile, entries);
+        if (Save()) return true;
+
+        data.CurrentProfileIndex = oldIndex;
+        profile.KnownMods = oldKnown;
+        profile.DisabledMods = oldDisabled;
+        return false;
+    }
+
+    private static void SnapshotEntries(ModPreset profile, IReadOnlyList<LoadOrderEntry> entries)
+    {
+        profile.KnownMods = new HashSet<string>();
+        profile.DisabledMods = new HashSet<string>();
+        foreach (var entry in entries)
         {
-            if (string.IsNullOrWhiteSpace(e.Id)) continue;
-
-            profile.KnownMods.Add(e.Id);
-            if (!e.IsEnabled)
-            {
-                profile.DisabledMods.Add(e.Id);
-            }
+            if (string.IsNullOrWhiteSpace(entry.Id)) continue;
+            profile.KnownMods.Add(entry.Id);
+            if (!entry.IsEnabled) profile.DisabledMods.Add(entry.Id);
         }
-
-        Save();
     }
 
     /// <summary>
@@ -244,12 +253,14 @@ internal static class ModPresetStore
     /// (so manual toggles made in the official mod screen stay visible). Used when the
     /// panel is opened or the policy checkbox is flipped, and never writes to disk.
     /// </summary>
-    public static int ApplyNewModPolicy(ModPreset preset, List<LoadOrderEntry> entries)
+    public static int ApplyNewModPolicy(ModPreset preset, List<LoadOrderEntry> entries, bool onlyMarkedNew = false)
     {
         var newMods = 0;
 
         foreach (var e in entries)
         {
+            // A manual toggle or clipboard import clears the NEW marker.
+            if (onlyMarkedNew && !e.IsNew) continue;
             if (string.IsNullOrWhiteSpace(e.Id) || preset.KnownMods.Contains(e.Id))
             {
                 e.IsNew = false;
@@ -272,71 +283,51 @@ internal static class ModPresetStore
 
     // ── CRUD ─────────────────────────────────────────────
 
-    public static ModPreset CreatePreset(string name, IReadOnlyList<LoadOrderEntry> entries)
+    public static ModPreset? CreatePreset(string name, IReadOnlyList<LoadOrderEntry> entries)
     {
         var data = Load();
-        var preset = new ModPreset
-        {
-            Name = name,
-            KnownMods = entries
-                .Where(e => !string.IsNullOrWhiteSpace(e.Id))
-                .Select(e => e.Id)
-                .ToHashSet(),
-            DisabledMods = entries
-                .Where(e => !e.IsEnabled && !string.IsNullOrWhiteSpace(e.Id))
-                .Select(e => e.Id)
-                .ToHashSet(),
-            // A preset created now knows every installed mod, so the policy only applies
-            // to mods subscribed later. Default to "manual", which is what users asked for.
-            AutoEnableNewMods = false
-        };
+        var preset = new ModPreset { Name = name, AutoEnableNewMods = false };
+        SnapshotEntries(preset, entries);
         data.Profiles.Add(preset);
-        data.CurrentProfileIndex = data.Profiles.Count - 1;
-        Save();
-        return preset;
+        if (Save()) return preset;
+        data.Profiles.Remove(preset);
+        return null;
     }
 
-    public static bool SetAutoEnableNewMods(bool value)
+    public static bool SetAutoEnableNewMods(ModPreset preset, bool value)
+    {
+        var previous = preset.AutoEnableNewMods;
+        preset.AutoEnableNewMods = value;
+        if (Save()) return true;
+        preset.AutoEnableNewMods = previous;
+        return false;
+    }
+
+    public static bool DeletePreset(ModPreset preset)
     {
         var data = Load();
-        data.Profiles[data.CurrentProfileIndex].AutoEnableNewMods = value;
-        return Save();
+        var index = data.Profiles.IndexOf(preset);
+        if (data.Profiles.Count <= 1 || index < 0) return false;
+
+        var active = data.CurrentProfileIndex;
+        data.Profiles.RemoveAt(index);
+        if (index < active) data.CurrentProfileIndex--;
+        NormalizeIndex(data);
+        if (Save()) return true;
+        data.Profiles.Insert(index, preset);
+        data.CurrentProfileIndex = active;
+        return false;
     }
 
-    public static bool DeleteCurrentPreset()
-    {
-        var data = Load();
-        if (data.Profiles.Count <= 1) return false;
-
-        data.Profiles.RemoveAt(data.CurrentProfileIndex);
-        if (data.CurrentProfileIndex >= data.Profiles.Count)
-        {
-            data.CurrentProfileIndex = data.Profiles.Count - 1;
-        }
-        Save();
-        return true;
-    }
-
-    public static bool RenameCurrentPreset(string newName)
+    public static bool RenamePreset(ModPreset preset, string newName)
     {
         var trimmed = newName.Trim();
         if (string.IsNullOrEmpty(trimmed)) return false;
-        var data = Load();
-        data.Profiles[data.CurrentProfileIndex].Name = trimmed;
-        return Save();
-    }
-
-    /// <summary>
-    /// Snapshot current state, switch to profile[index], apply it.
-    /// Caller is responsible for calling ApplyPreset afterwards.
-    /// </summary>
-    public static void SelectProfile(int index, IReadOnlyList<LoadOrderEntry> entries)
-    {
-        var data = Load();
-        CommitCurrentProfile(entries);
-        data.CurrentProfileIndex = index;
-        NormalizeIndex(data);
-        Save();
+        var previous = preset.Name;
+        preset.Name = trimmed;
+        if (Save()) return true;
+        preset.Name = previous;
+        return false;
     }
 
     // ── Internal helpers ─────────────────────────────────

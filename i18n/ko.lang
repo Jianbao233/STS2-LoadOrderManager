@@ -48,6 +48,7 @@ policy_auto_enable=새 모드 자동 활성화
 policy_auto_enable_tooltip=켜기: 이 프리셋을 저장한 뒤 구독한 모드는 여기서 기본 활성화됩니다. 끄기: 기본 비활성화되어 직접 켜야 합니다.
 policy_on=켬
 policy_off=끔
-status_new_mods_seen=새 모드 {0}개를 이 프리셋의 새 모드 정책에 따라 처리했습니다. 적용을 눌러 저장하세요.
+status_preset_applied=‘{0}’ 프리셋을 미리 보는 중입니다. 저장하려면 ‘적용’을 누르세요.
+status_new_mods_seen=새 모드 {0}개를 발견했습니다. 이미 로드되었을 수 있습니다. 활성화 상태를 확인하고 ‘적용’을 누른 뒤 게임을 다시 시작하세요.
 status_policy_changed=프리셋 '{0}': 새 모드 자동 활성화 = {1}
 tag_new=신규

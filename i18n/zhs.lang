@@ -49,7 +49,7 @@ btn_toggle_enable=启用/禁用
 status_sorted_smart=智能排序完成（依赖优先，同层按名称）。
 status_sorted_smart_circular=智能排序完成，但 {0} 个模组存在循环依赖，已追加到末尾。
 status_toggled={0}：{1}
-status_preset_applied=已应用预设「{0}」。
+status_preset_applied=正在预览预设「{0}」。点击「应用」保存。
 status_preset_created=已创建预设「{0}」。
 status_preset_renamed=已重命名为「{0}」。
 status_preset_deleted=已删除预设「{0}」。
@@ -64,6 +64,6 @@ policy_auto_enable=新模组自动启用
 policy_auto_enable_tooltip=开启：本预设保存之后你新订阅的模组，在此预设中默认启用。关闭：默认禁用，需要你手动开启。
 policy_on=开
 policy_off=关
-status_new_mods_seen=发现 {0} 个新模组，已按本预设的新模组策略处理。点击「应用」保存。
+status_new_mods_seen=发现 {0} 个新模组，本次可能已加载。请确认开关，点击「应用」后重启游戏。
 status_policy_changed=预设「{0}」：新模组自动启用 = {1}
 tag_new=新

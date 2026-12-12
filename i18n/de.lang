@@ -48,6 +48,7 @@ policy_auto_enable=Neue Mods automatisch aktivieren
 policy_auto_enable_tooltip=An: Mods, die du nach dem Speichern dieses Profils abonnierst, sind hier standardmaessig aktiv. Aus: sie sind deaktiviert und muessen manuell aktiviert werden.
 policy_on=an
 policy_off=aus
-status_new_mods_seen={0} neue Mod(s) gemaess der Neumod-Regel dieses Profils behandelt. Zum Speichern auf Anwenden klicken.
+status_preset_applied=Vorschau für Profil „{0}“. Zum Speichern auf „Anwenden“ klicken.
+status_new_mods_seen={0} neue Mods gefunden, die eventuell schon geladen sind. Auswahl prüfen, auf „Anwenden“ klicken und das Spiel neu starten.
 status_policy_changed=Profil '{0}': neue Mods automatisch aktivieren = {1}
 tag_new=NEU

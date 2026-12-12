@@ -87,6 +87,8 @@ public partial class LoadOrderPanel : Control
     private OptionButton _presetDropdown = null!;
     private CheckBox _newModPolicyCheck = null!;
     private bool _suppressPresetEvent;
+    private ModPreset? _preview;
+    internal ModPreset SelectedProfile => _preview ?? ModPresetStore.CurrentProfile;
 
     private Vector2 _layoutViewport = new(1920f, 1080f);
     private bool _layoutCheckHooked;
@@ -531,11 +533,12 @@ public partial class LoadOrderPanel : Control
         // Presets written by v0.3.0 and older only know DisabledMods; upgrade them before
         // the new-mod policy runs so nothing the user already has changes state.
         ModPresetStore.MigrateIfNeeded(_entries);
+        _preview = null;
 
         // Only mods this preset has never seen are governed by the policy; everything else
         // keeps the state read from settings.save (so manual toggles in the official screen
         // stay visible). Not persisted here - only Apply does that.
-        var newModCount = ModPresetStore.ApplyNewModPolicy(ModPresetStore.CurrentProfile, _entries);
+        var newModCount = ModPresetStore.ApplyNewModPolicy(SelectedProfile, _entries);
 
         RefreshListOnly();
         RefreshPresetDropdown();
@@ -720,7 +723,7 @@ public partial class LoadOrderPanel : Control
         {
             _presetDropdown.AddItem(data.Profiles[i].Name, i);
         }
-        _presetDropdown.Select(data.CurrentProfileIndex);
+        _presetDropdown.Select(data.Profiles.IndexOf(SelectedProfile));
         _suppressPresetEvent = false;
     }
 
@@ -728,21 +731,22 @@ public partial class LoadOrderPanel : Control
     {
         if (_newModPolicyCheck == null) return;
 
-        var preset = ModPresetStore.CurrentProfile;
+        var preset = SelectedProfile;
         _newModPolicyCheck.SetPressedNoSignal(preset.AutoEnableNewMods);
         _newModPolicyCheck.TooltipText = I18n.T("policy_auto_enable_tooltip");
     }
 
     private void OnNewModPolicyToggled(bool pressed)
     {
-        var preset = ModPresetStore.CurrentProfile;
-        if (!ModPresetStore.SetAutoEnableNewMods(pressed))
+        var preset = SelectedProfile;
+        if (!ModPresetStore.SetAutoEnableNewMods(preset, pressed))
         {
-            SetStatus(I18n.T("status_save_failed"));
+            RefreshPolicyCheckbox();
+            SetStatus(I18n.Tf("status_save_failed", "presets.json"));
             return;
         }
 
-        var newModCount = ModPresetStore.ApplyNewModPolicy(ModPresetStore.CurrentProfile, _entries);
+        var newModCount = ModPresetStore.ApplyNewModPolicy(preset, _entries, onlyMarkedNew: true);
         RefreshListOnly();
         SetStatus(I18n.Tf("status_policy_changed", preset.Name, I18n.T(pressed ? "policy_on" : "policy_off")));
         DebugLog.Info(
@@ -754,22 +758,14 @@ public partial class LoadOrderPanel : Control
         if (_suppressPresetEvent) return;
         if (index < 0 || index >= ModPresetStore.Load().Profiles.Count) return;
 
-        // Snapshot current state into old profile, then switch
-        ModPresetStore.SelectProfile((int)index, _entries);
-
-        // Apply new profile to entries (including its new-mod policy)
-        var preset = ModPresetStore.CurrentProfile;
+        _preview = ModPresetStore.Load().Profiles[(int)index];
+        var preset = SelectedProfile;
         var newModCount = ModPresetStore.ApplyPreset(preset, _entries);
-
         RefreshListOnly();
         RefreshPolicyCheckbox();
-
-        var status = I18n.Tf("status_preset_applied", preset.Name);
-        if (newModCount > 0)
-        {
-            status = $"{status} {I18n.Tf("status_new_mods_seen", newModCount)}";
-        }
-        SetStatus(status);
+        SetStatus(newModCount > 0
+            ? I18n.Tf("status_new_mods_seen", newModCount)
+            : I18n.Tf("status_preset_applied", preset.Name));
         DebugLog.Info(
             $"Preset switched to '{preset.Name}'. autoEnableNewMods={preset.AutoEnableNewMods}, newMods={newModCount}");
     }
@@ -783,7 +779,14 @@ public partial class LoadOrderPanel : Control
 
     private void CreatePresetFromCurrent(string name)
     {
-        ModPresetStore.CreatePreset(name, _entries);
+        var created = ModPresetStore.CreatePreset(name, _entries);
+        if (created == null)
+        {
+            SetStatus(I18n.Tf("status_save_failed", "presets.json"));
+            return;
+        }
+        _preview = created;
+        ClearNewMarkers();
         RefreshPresetDropdown();
         RefreshPolicyCheckbox();
         SetStatus(I18n.Tf("status_preset_created", name));
@@ -798,14 +801,14 @@ public partial class LoadOrderPanel : Control
             DialogText = I18n.T("preset_rename_prompt")
         };
 
-        var lineEdit = new LineEdit { Text = ModPresetStore.CurrentProfile.Name };
+        var lineEdit = new LineEdit { Text = SelectedProfile.Name };
         dialog.AddChild(lineEdit);
         dialog.RegisterTextEnter(lineEdit);
 
         dialog.Confirmed += () =>
         {
             var newName = lineEdit.Text;
-            if (ModPresetStore.RenameCurrentPreset(newName))
+            if (ModPresetStore.RenamePreset(SelectedProfile, newName))
             {
                 RefreshPresetDropdown();
                 RefreshPolicyCheckbox();
@@ -827,7 +830,8 @@ public partial class LoadOrderPanel : Control
             return;
         }
 
-        var presetName = ModPresetStore.CurrentProfile.Name;
+        var target = SelectedProfile;
+        var presetName = target.Name;
         var dialog = new ConfirmationDialog
         {
             Title = I18n.T("preset_delete_title"),
@@ -836,12 +840,19 @@ public partial class LoadOrderPanel : Control
 
         dialog.Confirmed += () =>
         {
-            if (ModPresetStore.DeleteCurrentPreset())
+            if (ModPresetStore.DeletePreset(target))
             {
+                _preview = null;
+                ModPresetStore.ApplyPreset(SelectedProfile, _entries);
+                RefreshListOnly();
                 RefreshPresetDropdown();
                 RefreshPolicyCheckbox();
                 SetStatus(I18n.Tf("status_preset_deleted", presetName));
                 DebugLog.Info($"Preset '{presetName}' deleted.");
+            }
+            else
+            {
+                SetStatus(I18n.Tf("status_save_failed", "presets.json"));
             }
         };
 
@@ -862,7 +873,7 @@ public partial class LoadOrderPanel : Control
             var presetData = ModPresetStore.Load();
             var presetExport = new PresetExportData
             {
-                current_preset = presetData.Profiles[presetData.CurrentProfileIndex].Name,
+                current_preset = SelectedProfile.Name,
                 profiles = presetData.Profiles.Select(p => new PresetExportEntry
                 {
                     name = p.Name,
@@ -1263,16 +1274,34 @@ public partial class LoadOrderPanel : Control
 
         // What we just wrote becomes this preset's definition: every entry is now "known",
         // so the new-mod policy will not touch it again.
-        ModPresetStore.CommitCurrentProfile(_entries);
+        if (!ModPresetStore.CommitProfile(SelectedProfile, _entries))
+        {
+            SetStatus(I18n.Tf("status_save_failed", "presets.json"));
+            DebugLog.Warn("Game settings saved, but the preset could not be written.");
+            RefreshOverwriteWarning();
+            return;
+        }
+        _preview = null;
+        ClearNewMarkers();
 
         SetStatus(I18n.T("status_saved"));
-        DebugLog.Info($"Apply succeeded. Preset '{ModPresetStore.CurrentProfile.Name}' committed. Restart required for effect.");
+        DebugLog.Info($"Apply succeeded. Preset '{SelectedProfile.Name}' committed. Restart required for effect.");
         RefreshOverwriteWarning();
+    }
+
+    private void ClearNewMarkers()
+    {
+        if (!_entries.Any(e => e.IsNew)) return;
+        var selected = GetSelectedIndex();
+        foreach (var entry in _entries) entry.IsNew = false;
+        RefreshListOnly();
+        if (selected >= 0) _list.Select(selected);
     }
 
     private void SetStatus(string text)
     {
         _statusLabel.Text = text;
+        _statusLabel.TooltipText = text;
     }
 
     // ── Self-test hooks ───────────────────────────────────

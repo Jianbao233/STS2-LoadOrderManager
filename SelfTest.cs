@@ -263,7 +263,7 @@ internal static partial class SelfTest
             return;
         }
 
-        var profile = ModPresetStore.CurrentProfile;
+        var profile = _panel!.SelectedProfile;
         Log($"{stage}: preset='{profile.Name}' autoEnableNewMods={profile.AutoEnableNewMods} " +
             $"known={profile.KnownMods.Count} disabled={profile.DisabledMods.Count} entries={entries.Count}");
 

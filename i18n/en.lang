@@ -49,7 +49,7 @@ btn_toggle_enable=Toggle On/Off
 status_sorted_smart=Smart sort completed (dependencies first, then by name).
 status_sorted_smart_circular=Smart sort done, but {0} mod(s) have circular dependencies and were appended.
 status_toggled={0}: {1}
-status_preset_applied=Preset '{0}' applied.
+status_preset_applied=Previewing preset “{0}”. Click Apply to save.
 status_preset_created=Created preset '{0}'.
 status_preset_renamed=Renamed to '{0}'.
 status_preset_deleted=Deleted preset '{0}'.
@@ -64,6 +64,6 @@ policy_auto_enable=Auto-enable new mods
 policy_auto_enable_tooltip=On: mods you subscribe after this preset was saved start enabled here. Off: they start disabled and you enable them by hand.
 policy_on=on
 policy_off=off
-status_new_mods_seen={0} new mod(s) handled by this preset's new-mod policy. Click Apply to save.
+status_new_mods_seen=Found {0} new mod(s) that may already be loaded. Check which are enabled, click Apply and restart the game.
 status_policy_changed=Preset '{0}': auto-enable new mods = {1}
 tag_new=NEW

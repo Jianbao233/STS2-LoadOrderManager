@@ -48,6 +48,7 @@ policy_auto_enable=新しいModを自動で有効化
 policy_auto_enable_tooltip=オン：このプリセット保存後に購読したModは、ここで既定で有効になります。オフ：既定で無効になり、手動で有効にします。
 policy_on=オン
 policy_off=オフ
-status_new_mods_seen=新しいModを {0} 件検出し、このプリセットの新規Modポリシーを適用しました。「適用」で保存してください。
+status_preset_applied=プリセット「{0}」をプレビュー中です。「適用」で保存します。
+status_new_mods_seen=新しいModを {0} 件検出しました。すでに読み込まれている可能性があります。有効・無効を確認し、「適用」を押してゲームを再起動してください。
 status_policy_changed=プリセット「{0}」：新しいModの自動有効化 = {1}
 tag_new=新規

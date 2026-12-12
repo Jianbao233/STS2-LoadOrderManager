@@ -48,6 +48,7 @@ policy_auto_enable=Automatycznie wlaczaj nowe mody
 policy_auto_enable_tooltip=Wlaczone: mody subskrybowane po zapisaniu tego profilu sa tu domyslnie wlaczone. Wylaczone: sa domyslnie wylaczone i trzeba je wlaczyc recznie.
 policy_on=wlaczone
 policy_off=wylaczone
-status_new_mods_seen=Wykryto nowe mody: {0}. Zastosowano regule nowych modow tego profilu. Kliknij Zastosuj, aby zapisac.
+status_preset_applied=Podgląd profilu „{0}”. Kliknij „Zastosuj”, aby zapisać.
+status_new_mods_seen=Wykryto nowe mody ({0}). Mogą już być wczytane. Sprawdź, które są włączone, kliknij „Zastosuj” i uruchom grę ponownie.
 status_policy_changed=Profil '{0}': automatyczne wlaczanie nowych modow = {1}
 tag_new=NOWY
