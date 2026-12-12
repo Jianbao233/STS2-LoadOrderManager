@@ -107,14 +107,15 @@ internal static class LoadOrderRuntime
             DebugLog.Info(
                 $"Startup diagnostics snapshot: savedAtUtc={snapshot.SavedAtUtc}, entries={snapshot.Entries.Count}, top={FormatTop(snapshotKeys)}");
 
-            if (IsSnapshotConsistent(snapshot, currentKeys, currentEnabledByKey, out var reason))
+            var changes = CompareSnapshot(snapshot.Entries, currentKeys, currentEnabledByKey);
+            if (changes.Count == 0)
             {
                 DebugLog.Info("Startup diagnostics: current settings match the last apply snapshot.");
             }
             else
             {
                 DebugLog.Warn(
-                    $"Startup diagnostics: detected drift from last apply snapshot. reason={reason}, snapshotTop={FormatTop(snapshotKeys)}, currentTop={FormatTop(currentKeys)}");
+                    $"Startup diagnostics: detected drift from last apply snapshot. changes={string.Join(", ", changes)}, snapshotTop={FormatTop(snapshotKeys)}, currentTop={FormatTop(currentKeys)}");
             }
         }
         catch (Exception ex)
@@ -147,13 +148,13 @@ internal static class LoadOrderRuntime
             }
 
             ReadSettings(out var currentKeys, out var currentEnabledByKey);
-            if (IsSnapshotConsistent(snapshot, currentKeys, currentEnabledByKey, out var reason))
+            var changes = CompareSnapshot(snapshot.Entries, currentKeys, currentEnabledByKey);
+            if (changes.Count == 0)
             {
                 return false;
             }
 
-            var savedAt = FormatSnapshotTime(snapshot.SavedAtUtc);
-            warningText = I18n.Tf("warning_overwritten", savedAt);
+            warningText = string.Join("\n", changes.Select(change => change.Format()));
 
             var snapshotKeys = snapshot.Entries
                 .Where(e => !string.IsNullOrWhiteSpace(e.Key))
@@ -161,7 +162,7 @@ internal static class LoadOrderRuntime
                 .ToList();
 
             DebugLog.Warn(
-                $"Overwrite check detected drift. reason={reason}, snapshotTop={FormatTop(snapshotKeys)}, currentTop={FormatTop(currentKeys)}");
+                $"Overwrite check detected drift. changes={string.Join(", ", changes)}, snapshotTop={FormatTop(snapshotKeys)}, currentTop={FormatTop(currentKeys)}");
             return true;
         }
         catch (Exception ex)
@@ -305,11 +306,14 @@ internal static class LoadOrderRuntime
             saveSettings.Invoke(saveManager, null);
 
             var expectedKeys = orderedEntries.Select(e => e.Key).ToList();
-            ReadSettings(out var persistedKeys, out _);
-            if (!IsOrderMonotonic(expectedKeys, persistedKeys))
+            // Verify the complete write here. Native dependency sorting and disabled
+            // entries moving to the end are expected only on the next launch.
+            ReadSettings(out var persistedKeys, out var persistedEnabled);
+            if (!expectedKeys.SequenceEqual(persistedKeys, StringComparer.Ordinal) ||
+                orderedEntries.Any(e => !persistedEnabled.TryGetValue(e.Key, out var state) || state != e.IsEnabled))
             {
-                error = "Order verification failed after save. Check log for details.";
-                DebugLog.Warn($"Order verification failed. expectedTop={FormatTop(expectedKeys)}, persistedTop={FormatTop(persistedKeys)}");
+                error = "Mod order or enabled state verification failed after save. Check log for details.";
+                DebugLog.Warn($"Mod order or enabled state verification failed. expectedTop={FormatTop(expectedKeys)}, persistedTop={FormatTop(persistedKeys)}");
                 return false;
             }
 
@@ -339,8 +343,7 @@ internal static class LoadOrderRuntime
             return dict;
         }
 
-        // ModManager.Mods is the public accessor and exists in every supported game
-        // version (v0.107.1 .. v0.111.0). _mods is only a safety net.
+        // Prefer the public accessor. _mods is only a safety net.
         if (TryCollectModsFromMember(modManagerType, "Mods", dict))
         {
             DebugLog.Info($"ReadLoadedMods: collected {dict.Count} entries from ModManager.Mods.");
@@ -768,59 +771,58 @@ internal static class LoadOrderRuntime
         }
     }
 
-    private static bool IsSnapshotConsistent(
-        ApplySnapshot snapshot,
-        IReadOnlyList<string> currentOrder,
-        IReadOnlyDictionary<string, bool> currentEnabledByKey,
-        out string reason)
+    internal readonly record struct SnapshotChange(string Message, string Key, string? OtherKey = null)
     {
-        var snapshotEntries = snapshot.Entries
-            .Where(e => !string.IsNullOrWhiteSpace(e.Key))
-            .ToList();
+        public string Format() => OtherKey == null
+            ? I18n.Tf(Message, DisplayId(Key))
+            : I18n.Tf(Message, DisplayId(Key), DisplayId(OtherKey));
 
-        var snapshotOrder = snapshotEntries
-            .Select(e => e.Key)
-            .ToList();
-
-        if (snapshotOrder.Count == 0)
-        {
-            reason = "snapshot_empty";
-            return true;
-        }
-
-        if (!IsOrderMonotonic(snapshotOrder, currentOrder))
-        {
-            reason = "order_changed";
-            return false;
-        }
-
-        foreach (var entry in snapshotEntries)
-        {
-            if (!currentEnabledByKey.TryGetValue(entry.Key, out var enabledNow))
-            {
-                reason = $"missing:{entry.Key}";
-                return false;
-            }
-
-            if (enabledNow != entry.IsEnabled)
-            {
-                reason = $"enabled_changed:{entry.Key}";
-                return false;
-            }
-        }
-
-        reason = "matched";
-        return true;
+        private static string DisplayId(string key) =>
+            TryParseEntryKey(key, out var id, out _) ? id : key;
     }
 
-    private static string FormatSnapshotTime(string savedAtUtc)
+    // Report one example per category. The game moves disabled mods to the end on startup.
+    // Only the relative order of entries enabled in both lists affects the load sequence.
+    internal static List<SnapshotChange> CompareSnapshot(
+        IReadOnlyList<SnapshotEntry> snapshot,
+        IReadOnlyList<string> currentOrder,
+        IReadOnlyDictionary<string, bool> enabled)
     {
-        if (DateTime.TryParse(savedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < currentOrder.Count; i++)
         {
-            return parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            positions[currentOrder[i]] = i;
         }
 
-        return savedAtUtc;
+        string? missing = null;
+        string? toggled = null;
+        string? previous = null;
+        var changes = new List<SnapshotChange>(3);
+        foreach (var entry in snapshot)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Key)) continue;
+            if (!positions.TryGetValue(entry.Key, out var position) ||
+                !enabled.TryGetValue(entry.Key, out var enabledNow))
+            {
+                missing ??= entry.Key;
+                continue;
+            }
+            if (entry.IsEnabled != enabledNow)
+            {
+                toggled ??= entry.Key;
+                continue;
+            }
+            if (!enabledNow) continue;
+            if (changes.Count == 0 && previous != null && positions[previous] > position)
+            {
+                changes.Add(new SnapshotChange("warning_order_changed", previous, entry.Key));
+            }
+            previous = entry.Key;
+        }
+
+        if (toggled != null) changes.Add(new SnapshotChange("warning_enabled_changed", toggled));
+        if (missing != null) changes.Add(new SnapshotChange("warning_missing", missing));
+        return changes;
     }
 
     private static string FormatUserId(ulong? userId)
@@ -901,33 +903,6 @@ internal static class LoadOrderRuntime
         };
     }
 
-    private static bool IsOrderMonotonic(IReadOnlyList<string> expectedOrder, IReadOnlyList<string> persistedOrder)
-    {
-        var indexMap = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < persistedOrder.Count; i++)
-        {
-            indexMap[persistedOrder[i]] = i;
-        }
-
-        var prev = -1;
-        foreach (var key in expectedOrder)
-        {
-            if (!indexMap.TryGetValue(key, out var idx))
-            {
-                continue;
-            }
-
-            if (idx < prev)
-            {
-                return false;
-            }
-
-            prev = idx;
-        }
-
-        return true;
-    }
-
     private static string FormatTop(IReadOnlyList<LoadOrderEntry> entries)
     {
         var take = Math.Min(entries.Count, 8);
@@ -968,7 +943,7 @@ internal static class LoadOrderRuntime
         public List<SnapshotEntry> Entries { get; set; } = new();
     }
 
-    private sealed class SnapshotEntry
+    internal sealed class SnapshotEntry
     {
         public string Key { get; set; } = string.Empty;
         public bool IsEnabled { get; set; } = true;
