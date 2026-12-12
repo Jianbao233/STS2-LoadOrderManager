@@ -652,72 +652,18 @@ public partial class LoadOrderPanel : Control
             ? _entries[selected].Key
             : null;
 
-        _entries.Sort((a, b) =>
-        {
-            var byName = string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
-            if (byName != 0) return byName;
-
-            var byId = string.Compare(a.Id, b.Id, StringComparison.OrdinalIgnoreCase);
-            if (byId != 0) return byId;
-
-            return a.Source.CompareTo(b.Source);
-        });
-
-        RefreshListOnly();
-        if (!string.IsNullOrEmpty(selectedKey))
-        {
-            var newIndex = _entries.FindIndex(e => string.Equals(e.Key, selectedKey, StringComparison.Ordinal));
-            if (newIndex >= 0)
-            {
-                _list.Select(newIndex);
-            }
-        }
-
+        _entries.Sort(LoadOrderSort.CompareNames);
+        RefreshAfterSort(selectedKey);
         SetStatus(I18n.T("status_sorted_alpha"));
         DebugLog.Info($"Manual alphabetical sort completed. entries={_entries.Count}");
     }
 
-    // ── Smart Sort: topological (dependencies first) + name tiebreaker ──
-
-    // Keywords that identify a library/prerequisite mod.
-    // Matched against mod Id and Name (case-insensitive, whole-token).
-    private static readonly string[] LibKeywords =
-        { "lib", "base", "core", "framework", "common", "api", "helper", "toolkit" };
-
-    /// <summary>
-    /// Build a sort key that puts library-type mods before non-library mods,
-    /// then by name alphabetically within each group.
-    /// </summary>
-    private static string SortKeyFor(LoadOrderEntry e)
+    private void RefreshAfterSort(string? selectedKey)
     {
-        var isLib = IsLibraryMod(e.Id) || IsLibraryMod(e.Name);
-        return (isLib ? "0_" : "1_") + e.Name;
-    }
-
-    private static bool IsLibraryMod(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        var lower = text.ToLowerInvariant();
-        foreach (var kw in LibKeywords)
-        {
-            // Match as a whole word/token, not a substring.
-            // e.g. "BaseLib" → tokens: "base", "lib" → match
-            // "Library" alone → match "lib" at start
-            if (lower == kw) return true;
-            if (lower.StartsWith(kw)) return true;
-            // CamelCase split: "BaseLib" → "base","lib"
-            for (var i = 1; i < lower.Length; i++)
-            {
-                if (char.IsUpper(text[i]))
-                {
-                    var token = lower[..i];
-                    if (token == kw) return true;
-                }
-            }
-            // Also check if the keyword appears as a suffix (e.g. "BaseLib" ends with "lib")
-            if (lower.EndsWith(kw, StringComparison.Ordinal)) return true;
-        }
-        return false;
+        RefreshListOnly();
+        if (selectedKey == null) return;
+        var index = _entries.FindIndex(e => string.Equals(e.Key, selectedKey, StringComparison.Ordinal));
+        if (index >= 0) _list.Select(index);
     }
 
     private void SmartSort()
@@ -733,121 +679,8 @@ public partial class LoadOrderPanel : Control
             ? _entries[selected].Key
             : null;
 
-        // Build id → index lookup (case-insensitive)
-        var idToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            if (!string.IsNullOrWhiteSpace(_entries[i].Id))
-            {
-                idToIndex.TryAdd(_entries[i].Id, i);
-            }
-        }
-
-        // inDegree[i] = how many of entry[i]'s dependencies are also in our list
-        var inDegree = new int[_entries.Count];
-        var dependents = new List<List<int>>();
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            dependents.Add(new List<int>());
-        }
-
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            foreach (var depId in _entries[i].Dependencies)
-            {
-                if (idToIndex.TryGetValue(depId, out var depIdx))
-                {
-                    inDegree[i]++;
-                    dependents[depIdx].Add(i);
-                }
-            }
-        }
-
-        // Reverse inference: if mod X's id appears in any other mod's
-        // dependencies, inject a virtual edge so X is forced before that mod.
-        // This catches the common case where a Lib declares no dependencies
-        // itself, but is declared as a dependency by others.
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            if (inDegree[i] > 0) continue; // already has real deps, skip
-            var myId = _entries[i].Id ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(myId)) continue;
-
-            for (var j = 0; j < _entries.Count; j++)
-            {
-                if (i == j) continue;
-                foreach (var depId in _entries[j].Dependencies)
-                {
-                    if (string.Equals(depId, myId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // j depends on i → i must come before j
-                        inDegree[j]++;
-                        dependents[i].Add(j);
-                        break; // one virtual edge per (i, j) pair is enough
-                    }
-                }
-            }
-        }
-
-        // Kahn's algorithm: priority key = (isLib ? "0" : "1") + name
-        // so library-type mods sort before non-library mods within the same layer
-        var queue = new PriorityQueue<int, string>(StringComparer.CurrentCultureIgnoreCase);
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            if (inDegree[i] == 0)
-            {
-                queue.Enqueue(i, SortKeyFor(_entries[i]));
-            }
-        }
-
-        var sorted = new List<LoadOrderEntry>();
-        var sortedIndices = new HashSet<int>();
-
-        while (queue.Count > 0)
-        {
-            var i = queue.Dequeue();
-            sortedIndices.Add(i);
-            sorted.Add(_entries[i]);
-
-            foreach (var depIdx in dependents[i])
-            {
-                inDegree[depIdx]--;
-                if (inDegree[depIdx] == 0)
-                {
-                    queue.Enqueue(depIdx, SortKeyFor(_entries[depIdx]));
-                }
-            }
-        }
-
-        // Remaining entries have circular deps — append by name
-        var remaining = new List<LoadOrderEntry>();
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            if (!sortedIndices.Contains(i))
-            {
-                remaining.Add(_entries[i]);
-            }
-        }
-
-        remaining.Sort((a, b) =>
-            string.Compare(SortKeyFor(a), SortKeyFor(b), StringComparison.CurrentCultureIgnoreCase));
-        sorted.AddRange(remaining);
-
-        _entries.Clear();
-        _entries.AddRange(sorted);
-
-        RefreshListOnly();
-        if (!string.IsNullOrEmpty(selectedKey))
-        {
-            var newIndex = _entries.FindIndex(e =>
-                string.Equals(e.Key, selectedKey, StringComparison.Ordinal));
-            if (newIndex >= 0)
-            {
-                _list.Select(newIndex);
-            }
-        }
-
-        var circularCount = remaining.Count;
+        var circularCount = LoadOrderSort.SmartSort(_entries);
+        RefreshAfterSort(selectedKey);
         SetStatus(circularCount > 0
             ? I18n.Tf("status_sorted_smart_circular", circularCount)
             : I18n.T("status_sorted_smart"));
