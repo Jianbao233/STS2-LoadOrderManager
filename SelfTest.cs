@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Godot;
 using HarmonyLib;
@@ -13,6 +14,7 @@ namespace LoadOrderManager;
 /// ship: the released mod does nothing here on a normal launch. It exists so the mod can be
 /// verified end-to-end inside a *headless* game process (no window, no audio, no user input):
 ///
+///   LOADORDER_SELFTEST=rules   only check in-memory sorting, snapshot and preset rules
 ///   LOADORDER_SELFTEST=panel   build the panel, log the layout verdict, quit
 ///   LOADORDER_SELFTEST=full    panel + presets migration + per-preset new-mod policy,
 ///                              optionally applying a preset
@@ -132,17 +134,17 @@ internal static partial class SelfTest
         catch (Exception ex)
         {
             Log($"FAILED: {ex}");
-            Finish(tree);
+            Finish(tree, 1);
         }
     }
 
-    private static void Finish(SceneTree tree)
+    private static void Finish(SceneTree tree, int exitCode = 0)
     {
         if (_finished) return;
         _finished = true;
         Log("=== self-test end ===");
         Log("quitting");
-        tree.Quit();
+        tree.Quit(exitCode);
     }
 
     private static void Step(SceneTree tree)
@@ -151,6 +153,13 @@ internal static partial class SelfTest
         {
             case 0:
                 Log($"=== self-test begin === (sceneTreePaused={tree.Paused})");
+                if (_mode == "rules")
+                {
+                    VerifyRules();
+                    Log("PASS: sorting, snapshots and preset policy");
+                    Finish(tree);
+                    return;
+                }
                 _panel = new LoadOrderPanel { Name = "LoadOrderManager_SelfTestPanel" };
                 tree.Root.AddChild(_panel);
                 _panel.OpenPanel();
@@ -209,6 +218,79 @@ internal static partial class SelfTest
                 Finish(tree);
                 return;
         }
+    }
+
+    // Pure checks can also be called from an offline SDK probe without a running Godot instance.
+    internal static void VerifyRules()
+    {
+        static void Check(bool passed, string name)
+        {
+            if (!passed) throw new InvalidOperationException(name);
+        }
+
+        var entries = new List<LoadOrderEntry>
+        {
+            new("Second", "Frost", 1, true),
+            new("First", "Frost", 2, true),
+            new("First", "Frost", 1, true),
+            new("Ice", "冰霜", 1, true),
+            new("Shadow", "暗影", 1, true),
+            new("Child", "A", 1, true) { Dependencies = { "First", "First", "Missing" } }
+        };
+        var initialCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (var culture in new[] { "en-US", "zh-CN", "tr-TR" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                entries.Reverse();
+                entries.Sort(LoadOrderSort.CompareNames);
+                Check(entries.Select(e => e.Id).SequenceEqual(new[] { "Child", "First", "First", "Second", "Ice", "Shadow" })
+                    && entries[1].Source == 1, "alphabetical order " + culture);
+                entries.Reverse();
+                Check(LoadOrderSort.SmartSort(entries) == 0, "duplicate or missing dependency");
+                Check(entries.Select(e => e.Id).SequenceEqual(new[] { "First", "First", "Child", "Second", "Ice", "Shadow" })
+                    && entries[0].Source == 1, "smart order " + culture);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = initialCulture;
+        }
+
+        var cycle = new List<LoadOrderEntry>
+        {
+            new("B", "Same", 1, true) { Dependencies = { "A" } },
+            new("A", "Same", 1, true) { Dependencies = { "B" } }
+        };
+        Check(LoadOrderSort.SmartSort(cycle) == 2 && cycle[0].Id == "A", "cycle fallback");
+
+        var saved = new LoadOrderRuntime.SnapshotEntry[]
+        {
+            new() { Key = "A" }, new() { Key = "X", IsEnabled = false },
+            new() { Key = "B" }, new() { Key = "Y", IsEnabled = false }
+        };
+        var enabled = new Dictionary<string, bool>
+        {
+            ["A"] = true, ["B"] = true, ["X"] = false, ["Y"] = false, ["New"] = true
+        };
+        var changes = LoadOrderRuntime.CompareSnapshot(saved, new[] { "A", "New", "B", "Y", "X" }, enabled);
+        Check(changes.Count == 0, "new or disabled mods must not change load order");
+        enabled["X"] = true;
+        changes = LoadOrderRuntime.CompareSnapshot(saved, new[] { "X", "A", "B", "Y" }, enabled);
+        Check(changes.Single() == new LoadOrderRuntime.SnapshotChange("warning_enabled_changed", "X"), "toggle only");
+        enabled.Remove("Y");
+        changes = LoadOrderRuntime.CompareSnapshot(saved, new[] { "X", "B", "A" }, enabled);
+        Check(changes.Count == 3 && changes.Contains(new("warning_order_changed", "A", "B"))
+            && changes.Contains(new("warning_missing", "Y")), "changed order and missing mod");
+
+        var preset = new ModPreset { AutoEnableNewMods = false, KnownMods = { "A" } };
+        Check(ModPresetStore.ApplyPreset(preset, cycle) == 1 && !cycle[1].IsEnabled && cycle[1].IsNew,
+            "custom preset defaults");
+        cycle[1].IsEnabled = true;
+        cycle[1].IsNew = false;
+        ModPresetStore.ApplyNewModPolicy(preset, cycle, onlyMarkedNew: true);
+        Check(cycle[1].IsEnabled && !preset.KnownMods.Contains("B"), "manual override in preview");
     }
 
     // ── Reporting ────────────────────────────────────────

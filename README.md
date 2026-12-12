@@ -12,7 +12,9 @@ Changes apply on **next game launch**.
 - 在官方 `Modding` 页面注入 `Load Order` 按钮
 - 支持上移/下移/置顶/置底
 - 启用/禁用单个模组（✓/✗）
-- Smart Sort（依赖优先的拓扑排序）与首字母排序
+- 智能排序优先满足依赖关系，对可同时加载的条目优先排前置库。首字母排序只按名称排列。
+- 两种排序都按固定规则比较名称，同名时依次比较模组 ID、来源。相同的清单在不同系统语言和初始顺序下得到相同的结果。
+- 与上次应用的快照对照时，只比较两次都启用的模组的相对顺序。提示会指出换序的两个模组，启停变化和缺失分别提示。
 - 模组预设（Preset）：命名并切换"启用/禁用"配置
 - **预设的新模组策略**：预设保存之后才订阅的模组，只在 `Default` 预设里默认开启，其它预设默认关闭（每个预设独立开关，见下）
 - 剪贴板导入/导出
@@ -22,20 +24,16 @@ Changes apply on **next game launch**.
 
 ---
 
-## 安装（包体结构）
+## 安装与升级
 
 ```text
 LoadOrderManager/
-  LoadOrderManager.dll          # 版本启动器（游戏只会加载这一个 DLL）
-  mod_manifest.json             # 一份版本号 + min_game_version = 最低支持版本
+  LoadOrderManager.dll
+  mod_manifest.json
   i18n/*.lang
-  bin/g0.107.1/
-    LoadOrderManager.Impl.dll   # 真正的实现，由启动器按游戏版本挑选后加载
 ```
 
-游戏只加载 `<mod.path>/<manifest.id>.dll`（`ModManager.TryLoadMod`），所以 `bin/` 下的实现不会被误加载。这样**一份包体在所有 Steam 分支上通用**：正式版（Latest Version）与 public-beta 拿到的是字节相同的内容，不存在"Steam 把 beta 的包发给正式版"这类错位。
-
-本 mod 的全部游戏 API 都走 `AccessTools` 反射、编译期不引用 `sts2.dll`，反射目标在 v0.107.1 与 v0.111.0 均存在，因此**只需要一份实现**。将来某版本改名/改签名时，往 `bin/g<新版本>/` 放一份实现即可，玩家无需重新订阅。
+从 v0.4.1 开始，游戏直接通过 `[ModInitializer]` 启动根目录的单个 DLL。手工升级时请用新包替换原模组目录，旧版的 `bin/g0.107.1/LoadOrderManager.Impl.dll` 已不需要。原有预设、日志和应用快照保留在游戏用户目录的 `LoadOrderManager/` 下，升级无需迁移。
 
 ---
 
@@ -45,16 +43,19 @@ LoadOrderManager/
 
 | 字段 | 含义 |
 |---|---|
-| `disabledMods` | 该预设明确禁用的模组 |
-| `knownMods` | 该预设"见过"的模组（创建/应用预设时记录） |
-| `autoEnableNewMods` | 之后新订阅的模组在此预设中的默认状态 |
+| `DisabledMods` | 该预设明确禁用的模组 |
+| `KnownMods` | 该预设"见过"的模组（创建/应用预设时记录） |
+| `AutoEnableNewMods` | 之后新订阅的模组在此预设中的默认状态 |
 
 规则：
 
-- 预设**见过**的模组：按 `disabledMods` 判定（未列入即启用）。
-- 预设**没见过**的模组（订阅发生在预设保存之后）：按 `autoEnableNewMods` 判定，并在列表里标记 `NEW`。
-- 打开面板只改**视图**，不写盘；只有点「应用」才写入 `settings.save`，同时把当前全部模组记为"见过"。
-- 从 v0.3.0 升级时自动迁移：迁移那一刻已安装的模组全部视为"见过"（状态不变），且**只有第 1 个预设**（Default）`autoEnableNewMods = true`，其余预设为 `false` —— 这正是玩家要求的"只在 default 组默认开启"。
+- 预设**见过**的模组：按 `DisabledMods` 判定（未列入即启用）。
+- 预设**没见过**的模组（订阅发生在预设保存之后）：按 `AutoEnableNewMods` 判定，并在列表里标记 `NEW`。
+- 切换预设时只预览启停状态，不会把当前列表写入之前的预设。点「应用」才更新当前生效的预设、写入 `settings.save`，并把新模组记入所选预设。切换前请先应用需要保留的启停修改。
+- 新建、重命名、删除和「新模组自动启用」开关会即时保存。新建预设会记录当时列表中的启停状态。手动开关过的模组在本次预览中保留选择。
+- 首次创建默认预设或升级 v0.3.0 数据时，会把已安装的模组记为已知，保留原启停状态。默认预设自动开启新模组，新建的预设默认关闭。
+
+**联机前请留意**　游戏可能在第一次启动时已加载新订阅的模组。面板显示的是下次启动的选择。请确认开关并点击「应用」，重启游戏后再联机。
 
 > 已知限制：预设按 **模组 Id** 匹配（与游戏 `ModManager.Initialize` 的匹配方式一致）。同名模组同时存在于 `mods/` 与创意工坊时，二者共用一个预设条目，无法分别开关。
 
@@ -105,7 +106,7 @@ status_loaded=Loaded {0} mods.
 
 欢迎 PR 提交新语言或改进现有翻译。
 
-> TODO：除 `en` / `zhs` 外的 12 个语言文件缺 v0.3.0 新增的 18 个键（预设、智能排序、剪贴板等），当前回退显示英文。
+> 缺少翻译的旧界面文案会回退到英文。
 
 ---
 
@@ -121,62 +122,27 @@ status_loaded=Loaded {0} mods.
 ## 排查日志
 
 - 本 mod 会写独立日志到：`user://LoadOrderManager/load_order_manager.log`
-- Windows + Steam 通常位于：`%APPDATA%\SlayTheSpire2\steam\<你的SteamId>\LoadOrderManager\load_order_manager.log`
-- 关键记录：启动器选中的版本目录、反射读取到的当前顺序、i18n 解析到的目录、UI 布局尺寸与页脚是否在屏内、Apply 保存结果、预设迁移与新模组策略命中数
-- 启动器自身也会往 `godot.log` 写一行 `[LoadOrderManager/Loader] game <版本> -> <版本目录>`
+- Windows 下通常位于 `%APPDATA%\SlayTheSpire2\LoadOrderManager\load_order_manager.log`
+- 日志记录模组版本、读取的顺序、快照差异、i18n 目录、布局检查与保存结果。
 
 ---
 
 ## 构建
 
+使用 .NET 9 和 Godot.NET.Sdk 4.5.1。构建脚本按清单的最低支持版本选择 SDK，默认使用 `v0.107.1`，需要同目录下的 `sts2.dll`、`GodotSharp.dll` 和 `0Harmony.dll`。
+
 ```powershell
-cd LoadOrderManager
-.\build.ps1                    # 编译实现 + 启动器 + 组装 + 自检 + 部署到本机 mods/
-.\build.ps1 -NoLocalDeploy     # 只打包
-.\build.ps1 -StageWorkshop     # 额外同步工坊 workspace 的 content/
+.\build.ps1 -NoLocalDeploy                   # 编译并校验 build 和 torelease
+.\build.ps1 -NoLocalDeploy -SdkRoot D:\SDK  # 使用 D:\SDK\v0.107.1
+.\build.ps1                                  # 另同步到本机游戏目录
+.\build.ps1 -NoLocalDeploy -StageWorkshop    # 另同步工坊本地工作区，不上传
 ```
 
-构建脚本会：
-
-1. 从 `LoadOrderManager.csproj` 读版本号（**唯一真源**）
-2. 按 `$Targets` 表逐个编译实现 → `build\mods\LoadOrderManager\bin\<版本目录>\LoadOrderManager.Impl.dll`
-3. 用 `tools\ModVersionLoader` 编译启动器 → 根目录 `LoadOrderManager.dll`
-4. 复制 `i18n/`，写 `mod_manifest.json`（`version` + `min_game_version` = 所有实现里最低的游戏版本）
-5. 打包自检（根目录唯一 DLL / 实现就位 / `bin/` 下无 json / 语言文件数 / manifest 版本一致）
-6. 部署到游戏 `mods\LoadOrderManager`（检测到游戏在运行会直接报错退出，避免半旧半新）
-7. `-StageWorkshop` 时同步到 `_workshop_workspaces\LoadOrderManager\content`
-
-新增一个游戏版本实现：
-
-1. 把该版本的 SDK 存到 `tools\sts2_sdk_by_version\v<版本>\`（需要 `sts2.dll` / `GodotSharp.dll` / `0Harmony.dll`）
-2. 在 `build.ps1` 的 `$Targets` 加一行
-3. 若该版本需要专属代码，按 `AutoModSubscriber` 的 `src/versions/<vXXX>/` 模式拆分
-
-### 版本分发机制
-
-启动器 `tools\ModVersionLoader\` 是跨项目共用的通用件（零第三方依赖），选择顺序为
-「精确命中 → 不高于宿主的最大版本 → `bin/latest` → 可用最高版本 → 显式报错」。
-完整约定与踩坑记录见 `tools\ModVersionLoader\README.md` 与
-`AutoModSubscriber\docs\VERSION_BUNDLE.md`。**约定：`mod_manifest.json` 的 `version`
-在所有实现之间必须完全一致**（本仓库由 `build.ps1` 统一写回）。
-
----
+版本号取自 `LoadOrderManager.csproj`。构建会校验程序集名称、版本号和单 DLL 结构，再逐个核对复制文件的哈希值。同步至旧版目录时会清理已知的旧实现 DLL，发现其他额外文件时会保留文件并停止同步。
 
 ## 开发自检
 
-不启动游戏也能验证的两件事：
-
-```powershell
-# 1) 启动器版本解析 / 目录挑选逻辑（19 项断言）
-dotnet run -c Release --project D:\A-Developing\main\sts2\tools\ModVersionLoader.Tests\logic
-
-# 2) 模拟游戏加载：启动器 → 挑版本 → 加载实现 → 定位入口
-#    需要先准备一个探针目录（harness + release_info.json + sts2/GodotSharp/0Harmony + 包体）
-.\AmsLoaderHarness.exe <包体绝对路径> --mod LoadOrderManager --dry
-# 期望输出
-#   [LoadOrderManager/Loader] game 0.111.0.0 -> g0.107.1 (LoadOrderManager.Impl.dll)
-#   [harness] OK: entry point LoadOrderManager.LoadOrderManagerMod.Initialize()
-```
+`LOADORDER_SELFTEST=rules` 在内存中检查跨语言排序、同名与多来源排序、依赖与循环、快照差异以及预设对新模组的处理。成功时日志包含 `PASS: sorting, snapshots and preset policy`。请在独立游戏副本和临时用户目录运行无头测试，避免写入个人存档。
 
 UI 布局的桌面复现（模拟移动端小画布）：
 
@@ -194,8 +160,8 @@ $env:LOADORDER_UI_COMPACT=1        # 强制紧凑布局
 （用于 CI/无头回归，不需要人工点界面）：
 
 ```powershell
-$env:LOADORDER_SELFTEST="full"                     # panel = 只建面板并校验布局
-$env:LOADORDER_SELFTEST_WRITE="1"                  # 允许写 settings.save（默认只读）
+$env:LOADORDER_SELFTEST="full"                     # panel 仅检查面板，full 可创建测试预设
+$env:LOADORDER_SELFTEST_WRITE="1"                  # 允许写 settings.save（默认不应用）
 $env:LOADORDER_SELFTEST_APPLY="Default"            # 在哪个预设上执行「应用」
 $env:LOADORDER_SELFTEST_PROBE="SomeModId"          # 当作"新订阅的模组"来观察策略
 & "F:\...\SlayTheSpire2.exe" --headless --quit-after 0 --log-file <日志路径>
